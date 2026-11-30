@@ -1,6 +1,6 @@
 import * as db from './db.js';
 import { openDB } from './db.js';
-import { todayISO } from './dates.js';
+import { todayISO, nowStamp } from './dates.js';
 import { distributePaid, summarize } from './debtlogic.js';
 import { requireActive } from './license.js';
 import { newUid, ensureUid } from './uid.js';
@@ -34,7 +34,8 @@ export async function createOrder({ customerId, date, note, items, paidNow = 0 }
     const debtIds = [];
 
     const now = Date.now();
-    const req = orders.add({ uid: newUid(), customerId, date, note: String(note ?? '').trim() || null, createdAt: now, updatedAt: now });
+    const stamp = nowStamp(now); // لحظة التسجيل بالثواني مع منطقة الجهاز (date يبقى التاريخ المحاسبي)
+    const req = orders.add({ uid: newUid(), customerId, date, at: stamp.at, tz: stamp.tz, note: String(note ?? '').trim() || null, createdAt: now, updatedAt: now });
     req.onsuccess = () => {
       orderId = req.result;
       let pending = items.length;
@@ -45,14 +46,14 @@ export async function createOrder({ customerId, date, note, items, paidNow = 0 }
           productId: it.productId || null,
           nameSnapshot: String(it.nameSnapshot).trim(),
           unitPrice: it.unitPrice, qty: it.qty,
-          date, paid: pays[i], remaining: total - pays[i],
+          date, at: stamp.at, tz: stamp.tz, paid: pays[i], remaining: total - pays[i],
           createdAt: now, updatedAt: now,
         });
         r.onsuccess = () => {
           debtIds[i] = r.result;
           if (--pending === 0 && applied > 0) {
             const pr = payments.add({
-              uid: newUid(), customerId, amount: applied, change, date, createdAt: now, updatedAt: now,
+              uid: newUid(), customerId, amount: applied, change, date, at: stamp.at, tz: stamp.tz, createdAt: now, updatedAt: now,
               allocations: debtIds.map((id, k) => ({ debtId: id, amount: pays[k] })).filter(a => a.amount > 0),
             });
             pr.onsuccess = () => { paymentId = pr.result; };
@@ -95,8 +96,9 @@ export async function markPaid(debtId) {
       if (!d || d.remaining <= 0) return;
       const amount = d.remaining;
       const now = Date.now();
+      const st = nowStamp(now);
       pays.add({
-        uid: newUid(), customerId: d.customerId, amount, date: todayISO(), createdAt: now, updatedAt: now,
+        uid: newUid(), customerId: d.customerId, amount, date: st.date, at: st.at, tz: st.tz, createdAt: now, updatedAt: now,
         allocations: [{ debtId: d.id, amount }],
       });
       debts.put({ ...d, uid: ensureUid('debts', d), paid: d.paid + amount, remaining: 0, updatedAt: now });

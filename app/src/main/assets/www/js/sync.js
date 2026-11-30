@@ -25,6 +25,9 @@ export const UPDATE_SCOPES = {
 };
 
 const isInt = (v) => Number.isInteger(v);
+const FUTURE_SLACK_MS = 24 * 3600 * 1000;
+/** at/tz القادمان من الجهاز الآخر (اختياريان؛ القديم بلا at). */
+const stampOf = (at, tz) => (at ? { at, tz: tz || '' } : {});
 const isStr = (v) => typeof v === 'string' && v.length > 0;
 
 // ====================================================================== بناء الحزمة
@@ -59,19 +62,19 @@ export function buildUpdates(local, { since = null, scope = 'all', device = {}, 
   const uidOf = (k, id) => { const r = byId[k].get(id); return r ? r.uid : null; };
   const out = {
     app: UPDATE_APP, v: UPDATE_VERSION,
-    dev: { id: device.id || '', name: device.name || '' },
+    dev: { id: device.id || '', name: device.name || '', tz: device.tz || '', off: device.off || '' },
     at: now, since, scope,
     c: [...pick.customers.values()].map(r => ({ u: r.uid, t: r.updatedAt, k: r.createdAt || r.updatedAt, n: r.name, p: r.phone || null, o: r.note || null })),
     p: [...pick.products.values()].map(r => ({ u: r.uid, t: r.updatedAt, k: r.createdAt || r.updatedAt, n: r.name, b: r.barcode || null, br: r.brand || null, pr: r.price, w: r.weight || null, d: r.description || null })),
-    o: [...pick.orders.values()].map(r => ({ u: r.uid, t: r.updatedAt, k: r.createdAt || r.updatedAt, c: uidOf('customers', r.customerId), d: r.date, o: r.note || null })),
+    o: [...pick.orders.values()].map(r => ({ u: r.uid, t: r.updatedAt, k: r.createdAt || r.updatedAt, c: uidOf('customers', r.customerId), d: r.date, a: r.at || null, z: r.tz || null, o: r.note || null })),
     d: [...pick.debts.values()].map(r => ({
       u: r.uid, t: r.updatedAt, k: r.createdAt || r.updatedAt,
       o: uidOf('orders', r.orderId), c: uidOf('customers', r.customerId), p: r.productId != null ? uidOf('products', r.productId) : null,
-      n: r.nameSnapshot, up: r.unitPrice, q: r.qty, d: r.date, pd: r.paid, r: r.remaining,
+      n: r.nameSnapshot, up: r.unitPrice, q: r.qty, d: r.date, a: r.at || null, z: r.tz || null, pd: r.paid, r: r.remaining,
     })),
     y: [...pick.payments.values()].map(r => ({
       u: r.uid, t: r.updatedAt, k: r.createdAt || r.updatedAt, c: uidOf('customers', r.customerId),
-      a: r.amount, ch: r.change || 0, d: r.date,
+      a: r.amount, ch: r.change || 0, d: r.date, at: r.at || null, z: r.tz || null,
       al: (r.allocations || []).map(a => [uidOf('debts', a.debtId), a.amount]).filter(a => a[0]),
     })),
     b: kinds.includes('products') ? (local.brands || []).map(b => b.name) : [],
@@ -225,7 +228,7 @@ export function mergeUpdates(local, packet, { now = Date.now() } = {}) {
     const cust = cur.customers.byUid.get(o.c);
     if (!cust) { report.orphans++; continue; }
     const ex = cur.orders.byUid.get(o.u);
-    if (!ex) addNew('orders', { uid: o.u, customerId: cust.id, date: o.d, note: o.o || null, createdAt: o.k || o.t, updatedAt: o.t });
+    if (!ex) addNew('orders', { uid: o.u, customerId: cust.id, date: o.d, ...stampOf(o.a, o.z), note: o.o || null, createdAt: o.k || o.t, updatedAt: o.t });
     else if (o.t > ex.updatedAt) { touch('orders', { ...ex, date: o.d, note: o.o || null, updatedAt: o.t }); report.updated.orders++; }
     else report.unchanged++;
   }
@@ -244,7 +247,7 @@ export function mergeUpdates(local, packet, { now = Date.now() } = {}) {
       const prod = d.p ? cur.products.byUid.get(d.p) : null;
       addNew('debts', {
         uid: d.u, orderId: order.id, customerId: cust.id, productId: prod ? prod.id : null,
-        nameSnapshot: d.n, unitPrice: d.up, qty: d.q, date: d.d, paid, remaining: total - paid,
+        nameSnapshot: d.n, unitPrice: d.up, qty: d.q, date: d.d, ...stampOf(d.a, d.z), paid, remaining: total - paid,
         createdAt: d.k || d.t, updatedAt: d.t,
       });
       newDebtUids.add(d.u);
@@ -284,7 +287,13 @@ export function mergeUpdates(local, packet, { now = Date.now() } = {}) {
       }
       touch('debts', { ...debt, paid, remaining: total - paid, updatedAt: now });
     }
-    addNew('payments', { uid: y.u, customerId: cust.id, amount: y.a, change: y.ch || 0, date: y.d, createdAt: y.k || y.t, updatedAt: y.t, allocations });
+    addNew('payments', { uid: y.u, customerId: cust.id, amount: y.a, change: y.ch || 0, date: y.d, ...stampOf(y.at, y.z), createdAt: y.k || y.t, updatedAt: y.t, allocations });
+  }
+
+  // ساعة الجهاز المرسل متقدمة (سجلات بتاريخ مستقبلي): تُفسد «آخر تعديل يفوز» فنُنبّه
+  const future = [...packet.c, ...packet.p, ...packet.o, ...packet.d, ...packet.y].filter(r => r.t > now + FUTURE_SLACK_MS).length;
+  if (future) {
+    alerts.push({ type: 'clock', text: 'ساعة «' + devName + '» تبدو متقدمة: ' + future + ' سجل بتاريخ مستقبلي. اضبط ساعة الجهازين على «التوقيت التلقائي» (دون تغيير يدوي) حتى لا يطمس تعديلٌ أقدم تعديلًا أحدث.' });
   }
 
   if (report.orphans) {

@@ -1,4 +1,4 @@
-import { requireActive } from './license.js';
+import { requireActive, requirePrint } from './license.js';
 import { bytesToBase64, base64ToBytes } from './compress.js';
 
 // جسر الواجهة ↔ الغلاف الأصلي. الدوال التي تحتاج أندرويد تُرفض بخطأ 'no-bridge' خارج التطبيق.
@@ -33,7 +33,7 @@ export function hasPrint() {
 
 /** يفتح حوار الطباعة الأصلي لصفحة HTML كاملة. */
 export function printHtml(html) {
-  requireActive(); // الطباعة متاحة للاشتراك الفعّال فقط
+  requirePrint(); // الطباعة تحتاج فترة تجربة أو اشتراك سارية
   if (!hasPrint()) throw new Error('no-bridge');
   window.Android.printHtml(html);
 }
@@ -84,11 +84,13 @@ export function hasLiveScan() {
   return !!(window.Android && typeof window.Android.scanStart === 'function');
 }
 
-export function liveScanStart(onCode, onState) {
+/** fraction: نسبة ارتفاع شريط الكاميرا من الشاشة (افتراضيًا 0.32؛ واستلام التحديثات يطلب 0.5). */
+export function liveScanStart(onCode, onState, fraction) {
   if (!hasLiveScan()) return;
   scanCodeHandler = onCode;
   scanStateHandler = onState || null;
-  window.Android.scanStart();
+  if (fraction && typeof window.Android.scanStartSized === 'function') window.Android.scanStartSized(fraction);
+  else window.Android.scanStart();
 }
 
 export function liveScanStop() {

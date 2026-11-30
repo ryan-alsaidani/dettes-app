@@ -23,7 +23,7 @@ public class Bridge {
 
     @JavascriptInterface
     public String version() {
-        return "0.10.0";
+        return "0.11.0";
     }
 
     /** يفتح ماسح الباركود. النتيجة تصل لاحقًا إلى window.__onBarcode(text|null). */
@@ -176,6 +176,17 @@ public class Bridge {
             @Override
             public void run() {
                 activity.keepAwake(on);
+            }
+        });
+    }
+
+    /** الماسح الحيّ بارتفاع محدد (نسبة من الشاشة). */
+    @JavascriptInterface
+    public void scanStartSized(final float fraction) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                activity.scanStart(fraction);
             }
         });
     }

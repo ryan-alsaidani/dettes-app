@@ -136,4 +136,48 @@ assert.equal(productKey({ name: 'x', barcode: ' 123 ' }), productKey({ name: 'y'
 assert.deepEqual(SCOPES.customers, ['customers', 'orders', 'debts', 'payments']);
 assert.deepEqual(SCOPES.products, ['products', 'brands']);
 
+// ---------- توافق مع نسخ احتياطية قديمة (بلا uid ولا at/tz، التواريخ يوم فقط) ----------
+{
+  const { buildUpdates, mergeUpdates, applyPlanToData, validateUpdates } = await import('../app/src/main/assets/www/js/sync.js');
+  const { formatStamp, effTs } = await import('../app/src/main/assets/www/js/dates.js');
+  const legacy = JSON.parse(JSON.stringify(buildBackup({
+    customers: [{ id: 1, name: 'أحمد', nameNorm: 'احمد', phone: '55 123', note: 'ابن الجيران', createdAt: 1700000000000 }],
+    products: [{ id: 1, name: 'قلم', nameNorm: 'قلم', barcode: '111', price: 800, createdAt: 1700000001000 }],
+    brands: [{ name: 'بيك' }],
+    orders: [{ id: 1, customerId: 1, date: '2026-03-01', note: null, createdAt: 1700000002000 }],
+    debts: [{ id: 1, orderId: 1, customerId: 1, productId: 1, nameSnapshot: 'قلم', unitPrice: 800, qty: 2, date: '2026-03-01', paid: 600, remaining: 1000, createdAt: 1700000003000 }],
+    payments: [{ id: 1, customerId: 1, amount: 600, date: '2026-03-02', allocations: [{ debtId: 1, amount: 600 }], createdAt: 1700000004000 }],
+    settings: [{ key: 'shopName', value: 'مكتبتي' }],
+  }, 1700000009000)));
+  assert.ok(validateBackup(legacy).ok);                                   // الصيغة القديمة ما زالت تُقبل
+  for (const r of [...legacy.stores.debts, ...legacy.stores.orders, ...legacy.stores.payments]) assert.ok(!('at' in r) && !('uid' in r));
+
+  // جهازان يستوردان الملف نفسه (استبدال أو إضافة) فيخرجان بنفس المعرّفات
+  const d1 = mergeData({}, legacy.stores, 'all').add;
+  const d2 = mergeData({}, legacy.stores, 'all').add;
+  assert.deepEqual(d1.customers.map(c => c.uid), d2.customers.map(c => c.uid));
+  assert.deepEqual(d1.debts.map(c => c.uid), d2.debts.map(c => c.uid));
+  assert.ok(d1.customers[0].uid.startsWith('L') && d1.debts[0].uid.startsWith('L'));
+  assert.equal(new Set([...d1.customers, ...d1.orders, ...d1.debts, ...d1.payments, ...d1.products].map(r => r.uid)).size, 5);   // فريدة
+
+  // أول تبادل بين جهازين نشآ من النسخة نفسها: لا تكرار
+  const devA = { ...d1, tombstones: [] }, devB = { ...d2, tombstones: [] };
+  const pkt = JSON.parse(JSON.stringify(buildUpdates(devA, { device: { name: 'A' }, now: 1800000000000 })));
+  assert.ok(validateUpdates(pkt).ok);
+  const plan = mergeUpdates(devB, pkt, { now: 1800000001000 });
+  assert.deepEqual(plan.report.added, { customers: 0, products: 0, orders: 0, debts: 0, payments: 0 });
+  assert.equal(plan.alerts.length, 0);
+  const after = applyPlanToData(devB, plan);
+  assert.equal(after.debts.length, 1);
+  assert.equal(after.debts[0].paid, 600);                                   // رصيد الدين لم يتضاعف
+
+  // عرض وترتيب السجلات القديمة: التاريخ كما كان، بلا ساعة
+  assert.equal(formatStamp(legacy.stores.debts[0]), '01/03/2026');
+  assert.equal(effTs(legacy.stores.debts[0]), Date.UTC(2026, 2, 1));
+  // ثم تُسجَّل بعدها معاملة جديدة بالثواني ولا يتعارض الشكلان
+  const fresh = { date: '2026-03-01', at: '2026-03-01T10:00:00+01:00', tz: 'Africa/Tunis' };
+  assert.equal(formatStamp(fresh, () => 60), '01/03/2026 10:00:00');
+  assert.ok(effTs(fresh) > effTs(legacy.stores.debts[0]));                  // جديد 09:00Z بعد منتصف ليل UTC
+}
+
 console.log('backup tests OK');

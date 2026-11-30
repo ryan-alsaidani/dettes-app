@@ -6,6 +6,7 @@ import { allocatePayment } from '../allocation.js';
 import { parseDinars, formatMillimes, toInputString } from '../money.js';
 import { formatDate } from '../dates.js';
 import { needActive, licenseActive } from './licensecard.js';
+import { formatStamp } from '../dates.js';
 
 export async function renderPayment(root, customerId) {
   if (!licenseActive()) { await needActive(); history.back(); return; }
@@ -36,7 +37,7 @@ export async function renderPayment(root, customerId) {
 
   function line(it) {
     const d = byId.get(it.debtId);
-    const dim = d ? `${d.qty} × ${formatMillimes(d.unitPrice)} • ${formatDate(d.date)}` : '';
+    const dim = d ? `${d.qty} × ${formatMillimes(d.unitPrice)} • ${formatStamp(d)}` : '';
     return h('div', { class: 'pay-line' },
       h('div', null,
         h('div', { class: 'item-name' }, d ? d.nameSnapshot : '؟'),

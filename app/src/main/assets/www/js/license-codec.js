@@ -1,12 +1,15 @@
 // ترميز رمز الجهاز ومفتاح التجديد. دوال نقية بلا اعتماد على المتصفح (تُنسخ حرفيًا داخل صفحة المولّد).
 //
 // رمز الجهاز  : [1 بايت إصدار][10 بايت عشوائي][UTF-8: «اسم المكتبة\nهاتفها»][1 بايت CRC8]  ← Base32 مجمَّع
-// مفتاح التجديد: [1 بايت إصدار][10 بايت عشوائي الجهاز][2 بايت عدد الأيام] + توقيع ECDSA (64 بايت) ← Base32 مجمَّع
+// مفتاح التجديد (الإصدار 2): [2][10 بايت عشوائي الجهاز][2 بايت عدد الأيام][1 بايت النوع: 1 تجربة، 2 اشتراك] + توقيع ECDSA (64 بايت)
+//   الإصدار 1 (قديم، بلا نوع): [1][10][2] + توقيع. يبقى مقبولًا ويُعامَل كاشتراك.
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // Crockford
 export const LICENSE_CONTEXT = 'dettes-license-v1';
 export const NONCE_BYTES = 10;
-export const PAYLOAD_BYTES = 13;
+export const PAYLOAD_V1 = 13;
+export const PAYLOAD_V2 = 14;
+export const KIND_CODES = { trial: 1, paid: 2 };
 export const SIG_BYTES = 64;
 
 export class CodecError extends Error {
@@ -96,13 +99,16 @@ export function parseDeviceCode(text) {
   return { nonce, nonceHex: toHex(nonce), name: (i < 0 ? info : info.slice(0, i)).trim(), phone: (i < 0 ? '' : info.slice(i + 1)).trim() };
 }
 
-export function licensePayload(nonce, days) {
+/** kind: 'trial' (فترة تجريبية) أو 'paid' (اشتراك). */
+export function licensePayload(nonce, days, kind = 'paid') {
   if (!Number.isInteger(days) || days < 1 || days > 65535) throw new CodecError('days');
-  const p = new Uint8Array(PAYLOAD_BYTES);
-  p[0] = 1;
+  if (!KIND_CODES[kind]) throw new CodecError('kind');
+  const p = new Uint8Array(PAYLOAD_V2);
+  p[0] = 2;
   p.set(nonce, 1);
   p[11] = days >> 8;
   p[12] = days & 255;
+  p[13] = KIND_CODES[kind];
   return p;
 }
 
@@ -124,13 +130,22 @@ export function encodeLicense(payload, sig) {
 
 export function parseLicense(text) {
   const bytes = b32decode(extractCode(text));
-  if (bytes.length !== PAYLOAD_BYTES + SIG_BYTES) throw new CodecError('length');
-  const payload = bytes.slice(0, PAYLOAD_BYTES);
-  if (payload[0] !== 1) throw new CodecError('version');
+  const version = bytes[0];
+  const plen = version === 1 ? PAYLOAD_V1 : version === 2 ? PAYLOAD_V2 : 0;
+  if (!plen) throw new CodecError('version');
+  if (bytes.length !== plen + SIG_BYTES) throw new CodecError('length');
+  const payload = bytes.slice(0, plen);
+  let kind = 'paid';
+  if (version === 2) {
+    kind = payload[13] === KIND_CODES.trial ? 'trial' : payload[13] === KIND_CODES.paid ? 'paid' : null;
+    if (!kind) throw new CodecError('kind');
+  }
   return {
     payload,
-    sig: bytes.slice(PAYLOAD_BYTES),
+    sig: bytes.slice(plen),
     nonceHex: toHex(payload.slice(1, 1 + NONCE_BYTES)),
     days: (payload[11] << 8) | payload[12],
+    kind,
+    version,
   };
 }

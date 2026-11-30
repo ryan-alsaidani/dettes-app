@@ -1,22 +1,45 @@
-name: build-apk
+name: Build Android APK
 
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'design/**']
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# بناء واحد لكل فرع: الأحدث يلغي القديم الجاري
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       HAS_KS: ${{ secrets.KS_B64 != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # اختبارات المنطق (الدمج، الأوقات، الاشتراك، الرموز...): تظهر نتيجتها في الملخص ولا توقف البناء
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run logic tests
+        id: tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          fail=0
+          for t in tests/*.test.mjs; do
+            if node "$t"; then echo "OK   $t"; else echo "FAIL $t"; fail=1; fi
+          done
+          exit $fail
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -24,11 +47,28 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Cache Gradle distribution
+        id: gradle-dist
+        uses: actions/cache@v4
+        with:
+          path: ~/gradle-8.13
+          key: gradle-dist-8.13
+
       - name: Install Gradle 8.13
+        if: steps.gradle-dist.outputs.cache-hit != 'true'
         run: |
           curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
-          sudo unzip -q /tmp/gradle.zip -d /opt
-          echo "/opt/gradle-8.13/bin" >> "$GITHUB_PATH"
+          unzip -q /tmp/gradle.zip -d "$HOME"
+
+      - name: Add Gradle to PATH
+        run: echo "$HOME/gradle-8.13/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches
+          key: gradle-caches-${{ hashFiles('**/*.gradle', 'gradle.properties') }}
+          restore-keys: gradle-caches-
 
       - name: Prepare Android SDK
         run: |
@@ -74,6 +114,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          VN=$(grep -oP "versionName '\K[^']+" app/build.gradle || echo "?")
           cp app/build/outputs/apk/debug/app-debug.apk dettes.apk
           FILES="dettes.apk"
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then
@@ -81,4 +122,24 @@ jobs:
             FILES="$FILES dettes-release.apk"
           fi
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest $FILES --target "${{ github.sha }}" --title "latest" --notes "build ${{ github.sha }}" --prerelease
+          gh release create latest $FILES --target "${{ github.sha }}" --title "latest ($VN)" --notes "version $VN — build ${{ github.sha }}" --prerelease
+
+      - name: Job summary
+        if: always()
+        run: |
+          VN=$(grep -oP "versionName '\K[^']+" app/build.gradle || echo "?")
+          VC=$(grep -oP "versionCode \K[0-9]+" app/build.gradle || echo "?")
+          {
+            echo "## Dettes — build summary"
+            echo "- Version: **$VN** (code $VC)"
+            echo "- Logic tests: **${{ steps.tests.outcome }}**"
+            if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
+              echo "- Debug APK: $(du -h app/build/outputs/apk/debug/app-debug.apk | cut -f1)"
+            else
+              echo "- Debug APK: **not built**"
+            fi
+            if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+              echo "- Signed release APK: $(du -h app/build/outputs/apk/release/app-release.apk | cut -f1)"
+            fi
+            echo "- Download: Releases → latest"
+          } >> "$GITHUB_STEP_SUMMARY"

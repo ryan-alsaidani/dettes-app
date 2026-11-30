@@ -3,6 +3,7 @@ import { openDB } from './db.js';
 import { requireActive } from './license.js';
 import { buildUpdates, mergeUpdates, validateUpdates, KINDS } from './sync.js';
 import { getDevice, getLastSent, addAlerts } from './devstate.js';
+import { nowStamp, parseAt } from './dates.js';
 
 const ALL = [...KINDS, 'brands', 'tombstones'];
 
@@ -21,7 +22,9 @@ export async function readLocal() {
 export async function buildPacket({ scope = 'all', mode = 'delta' } = {}) {
   const local = await readLocal();
   const since = mode === 'delta' ? getLastSent(scope) : null;
-  return buildUpdates(local, { since, scope, device: getDevice(), now: Date.now() });
+  const now = Date.now();
+  const st = nowStamp(now);
+  return buildUpdates(local, { since, scope, device: { ...getDevice(), tz: st.tz, off: parseAt(st.at).offset }, now });
 }
 
 /** معاينة الدمج دون كتابة: {report, alerts}. */

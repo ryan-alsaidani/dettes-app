@@ -5,7 +5,7 @@ import { countUpdates, reportLines, validateUpdates } from '../sync.js';
 import { packJson, unpackJson, makeFrames, FrameCollector, parseFrame, extractFrames } from '../qrframes.js';
 import { qrMatrix, hasShare, shareText, keepAwake, hasLiveScan, liveScanStart, liveScanStop, liveScanTorch } from '../bridge.js';
 import { getDevice, setDeviceName, markSent, getAlerts, dismissAlert, clearAlerts } from '../devstate.js';
-import { formatDate, todayISO } from '../dates.js';
+import { formatDate, todayISO, deviceZoneText, offsetMinutes } from '../dates.js';
 import { needActive, copyText } from './licensecard.js';
 
 const COUNT_LABELS = { customers: 'زبون', products: 'منتج', orders: 'فاتورة', debts: 'دين', payments: 'دفعة', deletions: 'حذف' };
@@ -238,7 +238,7 @@ function renderCollect(root) {
     const f = parseFrame(code);
     if (f) handle(f); else toast('هذا الرمز ليس من تحديثات التطبيق');
   };
-  const startCam = () => { if (live) liveScanStart(onCode, onState); };
+  const startCam = () => { if (live) liveScanStart(onCode, onState, 0.5); }; // نصف الشاشة العلوي للكاميرا: الرمز الكثيف يحتاج معاينة كبيرة
   const stopCam = () => { if (live) { liveScanStop(); camOn = false; torchOn = false; drawCam(); } };
 
   function drawCam() {
@@ -320,6 +320,17 @@ function renderCollect(root) {
   startCam();
 }
 
+/** فرق التوقيت بين الجهازين (إن عُرف): تُحوَّل الأوقات تلقائيًا لتوقيت هذا الجهاز دون أي تدخل. */
+function zoneNote(pkt) {
+  if (!pkt.dev || !pkt.dev.off) return null;
+  const here = -new Date(pkt.at).getTimezoneOffset();
+  const diff = here - offsetMinutes(pkt.dev.off);
+  const sender = (pkt.dev.tz ? pkt.dev.tz + ' ' : '') + '(UTC' + pkt.dev.off + ')';
+  const hours = Math.abs(diff) / 60;
+  const gap = diff === 0 ? 'نفس التوقيت' : 'الفرق ' + (Number.isInteger(hours) ? hours : hours.toFixed(1)) + (hours === 1 ? ' ساعة' : ' ساعات') + (diff > 0 ? ' (جهازك متقدم)' : ' (جهازك متأخر)');
+  return h('p', { class: 'dim small' }, 'توقيت الجهاز المرسل: ' + sender + ' • توقيت هذا الجهاز: ' + deviceZoneText() + ' • ' + gap + '. تُحوَّل الأوقات تلقائيًا ولا يتغيّر ترتيب المعاملات.');
+}
+
 async function renderPreview(root) {
   const pkt = rx.packet;
   keepAwake(false);
@@ -354,7 +365,8 @@ async function renderPreview(root) {
     h('h1', { class: 'title' }, 'تم استلام الحزمة'),
     h('div', { class: 'card alt' },
       h('div', { class: 'item-name' }, 'من: ' + (pkt.dev.name || 'جهاز آخر')),
-      h('p', { class: 'dim small' }, 'بتاريخ ' + dateOf(pkt.at) + ' • تحتوي: ' + (describeCounts(countUpdates(pkt)) || 'علامات فقط'))),
+      h('p', { class: 'dim small' }, 'بتاريخ ' + dateOf(pkt.at) + ' • تحتوي: ' + (describeCounts(countUpdates(pkt)) || 'علامات فقط')),
+      zoneNote(pkt)),
     h('div', { class: 'card' },
       h('h2', { class: 'sheet-title' }, 'ما سيحدث'),
       lines.map(l => h('p', { class: 'dim' }, l)),

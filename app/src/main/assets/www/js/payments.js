@@ -1,6 +1,6 @@
 import * as db from './db.js';
 import { openDB } from './db.js';
-import { todayISO } from './dates.js';
+import { nowStamp } from './dates.js';
 import { requireActive } from './license.js';
 import { newUid, ensureUid } from './uid.js';
 
@@ -30,6 +30,7 @@ export async function applyPayment({ customerId, items, received }) {
       }
       let applied = 0;
       const now = Date.now();
+      const st = nowStamp(now);
       for (const [it, d] of loaded) {
         ds.put({ ...d, uid: ensureUid('debts', d), paid: d.paid + it.pay, remaining: d.remaining - it.pay, updatedAt: now });
         applied += it.pay;
@@ -37,7 +38,7 @@ export async function applyPayment({ customerId, items, received }) {
       ps.add({
         uid: newUid(), customerId, amount: applied,
         change: Math.max(0, (received || applied) - applied),
-        date: todayISO(), createdAt: now, updatedAt: now,
+        date: st.date, at: st.at, tz: st.tz, createdAt: now, updatedAt: now,
         allocations: items.map(it => ({ debtId: it.debtId, amount: it.pay })),
       });
     }

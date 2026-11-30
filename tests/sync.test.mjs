@@ -24,12 +24,12 @@ function addProduct(d, name, price, barcode = null, brand = null) {
 }
 function addOrder(d, cust, items, paidNow = 0, date = '2026-03-01') {
   const t = tick();
-  const o = { id: nid(d, 'o'), uid: uid(d), customerId: cust.id, date, note: null, createdAt: t, updatedAt: t };
+  const o = { id: nid(d, 'o'), uid: uid(d), customerId: cust.id, date, at: date + 'T10:00:00+01:00', tz: 'Africa/Tunis', note: null, createdAt: t, updatedAt: t };
   d.data.orders.push(o);
   const { applied, change, pays } = distributePaid(items, paidNow);
   const debts = items.map((it, i) => {
     const total = it.unitPrice * it.qty;
-    const r = { id: nid(d, 'd'), uid: uid(d), orderId: o.id, customerId: cust.id, productId: it.productId ?? null, nameSnapshot: it.name, unitPrice: it.unitPrice, qty: it.qty, date, paid: pays[i], remaining: total - pays[i], createdAt: t, updatedAt: t };
+    const r = { id: nid(d, 'd'), uid: uid(d), orderId: o.id, customerId: cust.id, productId: it.productId ?? null, nameSnapshot: it.name, unitPrice: it.unitPrice, qty: it.qty, date, at: date + 'T10:00:00+01:00', tz: 'Africa/Tunis', paid: pays[i], remaining: total - pays[i], createdAt: t, updatedAt: t };
     d.data.debts.push(r); return r;
   });
   let pay = null;
@@ -286,6 +286,40 @@ const sane = (d) => {   // الأرصدة متّسقة: remaining = total - paid
   assert.deepEqual(view(A), view(B));
   sane(B);
   console.log('   مثال: 120 زبونًا و360 بندًا ← ' + frames.length + ' رمزًا (600 رمز/إطار)');
+}
+
+// ===== 11) فروق التوقيت: at/tz تنتقل، والساعة المتقدمة تُنبَّه =====
+{
+  const A = mk('A'), B = mk('B');
+  const c = addCustomer(A, 'أحمد');
+  const { debts: [d], pay: p0 } = addOrder(A, c, [{ name: 'قلم', unitPrice: 800, qty: 1 }], 800, '2026-11-28');
+  const t = tick();
+  d.at = '2026-11-28T08:05:09-05:00'; d.tz = 'America/New_York'; d.updatedAt = t;          // سُجّل في نيويورك
+  const packet = JSON.parse(JSON.stringify(buildUpdates(A.data, { device: { id: 'A', name: 'هاتف نيويورك', tz: 'America/New_York', off: '-05:00' }, now: tick() })));
+  assert.deepEqual([packet.dev.tz, packet.dev.off], ['America/New_York', '-05:00']);
+  assert.equal(packet.d[0].a, '2026-11-28T08:05:09-05:00');
+  assert.equal(packet.d[0].z, 'America/New_York');
+  assert.equal(packet.y[0].at, p0.at || null);
+  B.data = applyPlanToData(B.data, mergeUpdates(B.data, packet, { now: tick() }));
+  assert.equal(B.data.debts[0].at, '2026-11-28T08:05:09-05:00');       // لحظة التسجيل ومنطقتها تصلان كما سُجّلتا
+  assert.equal(B.data.debts[0].tz, 'America/New_York');
+  assert.equal(B.data.orders[0].tz, 'Africa/Tunis');
+  // سجل قديم بلا at ينتقل بلا at (لا يُختلق وقت)
+  const C = mk('C'), D = mk('D');
+  const c2 = addCustomer(C, 'سالم'); addOrder(C, c2, [{ name: 'قديم', unitPrice: 100, qty: 1 }]);
+  delete C.data.debts[0].at; delete C.data.debts[0].tz;
+  D.data = applyPlanToData(D.data, mergeUpdates(D.data, JSON.parse(JSON.stringify(buildUpdates(C.data, { device: {}, now: tick() }))), { now: tick() }));
+  assert.equal('at' in D.data.debts[0], false);
+  // ساعة متقدمة
+  const E = mk('E'), F = mk('F');
+  const c3 = addCustomer(E, 'نور'); c3.updatedAt = T + 5 * 24 * 3600 * 1000;               // بعد 5 أيام من «الآن»
+  const plan = mergeUpdates(F.data, JSON.parse(JSON.stringify(buildUpdates(E.data, { device: { name: 'الهاتف المتقدم' }, now: tick() }))), { now: tick() });
+  assert.equal(plan.alerts.filter(a => a.type === 'clock').length, 1);
+  assert.match(plan.alerts.find(a => a.type === 'clock').text, /الهاتف المتقدم/);
+  // وفرق ساعات قليلة (أقل من يوم) لا يُنبَّه
+  const G = mk('G'), H = mk('H');
+  const c4 = addCustomer(G, 'س'); c4.updatedAt = T + 3 * 3600 * 1000;
+  assert.equal(mergeUpdates(H.data, JSON.parse(JSON.stringify(buildUpdates(G.data, { device: {}, now: tick() }))), { now: tick() }).alerts.filter(a => a.type === 'clock').length, 0);
 }
 
 console.log('sync tests OK');

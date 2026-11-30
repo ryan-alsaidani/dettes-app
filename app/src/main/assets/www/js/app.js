@@ -9,7 +9,8 @@ import { renderPayment } from './ui/payment.js';
 import { renderNewDebt } from './ui/debt.js';
 import { renderProducts } from "./ui/product.js";
 import { renderSettings } from './ui/settings.js';
-import { refreshLicense } from './license.js';
+import { refreshLicense, licenseStatus } from './license.js';
+import { renderLock } from './ui/licensecard.js';
 import { getTheme, applyTheme } from './theme.js';
 
 const view = document.getElementById('view');
@@ -17,6 +18,8 @@ const nav = document.getElementById('nav');
 
 function route() {
   const hash = location.hash || '#/';
+  // الشاشة المغلقة: أول تشغيل، أو انتهت التجربة، أو انتهت مهلة تجديد الاشتراك. لا يعبرها أحد إلا بمفتاح.
+  if (licenseStatus().locked) { nav.hidden = true; liveScanStop(); keepAwake(false); return renderLock(view); }
   if (!hash.startsWith('#/cart') && hash !== '#/sync/receive') liveScanStop(); // الكاميرا تعمل في السلة واستلام التحديثات فقط
   if (hash !== '#/sync/send' && hash !== '#/sync/receive') keepAwake(false);
   refreshLicense().catch(() => {}); // يحدّث «آخر زمن رُئي» (منع الغش بتأخير ساعة الهاتف)
@@ -61,6 +64,8 @@ async function start() {
     await refreshLicense();
     window.addEventListener('hashchange', route);
     await route();
+    // قد تنتهي التجربة أو المهلة والتطبيق مفتوح: نتحقق دوريًا فنُقفل فورًا
+    setInterval(() => { if (licenseStatus().locked && !document.getElementById('lockscreen')) route(); }, 15000);
   } catch (e) {
     fill(view, h('div', { class: 'card empty' }, 'تعذّر فتح قاعدة البيانات: ' + (e && e.message || e)));
   }

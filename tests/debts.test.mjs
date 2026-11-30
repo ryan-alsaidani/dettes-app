@@ -142,4 +142,28 @@ assert.deepEqual(rangeBounds('custom', '2026-11-26', '', '2026-02-01'), { from: 
   assert.deepEqual([s3.total, s3.paid, s3.remaining], [3500, 1500, 2000]);
 }
 
+// ---- عبر المناطق الزمنية: الترتيب بلحظة UTC، والتصفية بتاريخ الجهاز ----
+{
+  const mkZ = (id, date, at, up = 1000) => ({ id, orderId: 1, date, at, unitPrice: up, qty: 1, paid: 0, remaining: up, nameSnapshot: 'x' + id });
+  const A = mkZ(1, '2026-11-29', '2026-11-29T00:30:00+01:00');   // تونس، 23:30Z يوم 28
+  const B = mkZ(2, '2026-11-28', '2026-11-28T19:00:00-05:00');   // نيويورك، 00:00Z يوم 29
+  const legacy = D(3, 1, '2026-11-28', 500, 1);                  // قديم بلا at
+  assert.deepEqual(sortDebts([A, B], 'newest').map(d => d.id), [2, 1]);   // B أحدث فعلًا رغم أن تاريخه أصغر نصًّا
+  assert.deepEqual(sortDebts([A, B], 'oldest').map(d => d.id), [1, 2]);
+  assert.deepEqual(sortDebts([B, A, legacy], 'oldest').map(d => d.id), [3, 1, 2]);   // القديم (منتصف ليل UTC يوم 28) أولًا
+  const NY = () => -300, TUNIS = () => 60;
+  // جهاز في نيويورك: A = 18:30 يوم 28 فيدخل في نطاق 28
+  assert.deepEqual(filterByDateRange([A, B], '2026-11-28', '2026-11-28', NY).map(d => d.id), [1, 2]);
+  assert.deepEqual(filterByDateRange([A, B], '2026-11-29', '2026-11-29', TUNIS).map(d => d.id), [1, 2]);   // B = 01:00 يوم 29 بتوقيت تونس
+  assert.deepEqual(filterByDateRange([A, B], '2026-11-28', '2026-11-28', TUNIS).map(d => d.id), []);
+  assert.deepEqual(filterByDateRange([A, B], '2026-11-29', '2026-11-29', NY).map(d => d.id), []);
+  // البحث بالتاريخ كما يراه الجهاز
+  const hayNY = debtHaystack(A, new Map());
+  assert.ok(typeof hayNY === 'string' && hayNY.length > 0);
+  // المجموعات بالفواتير تُرتَّب بلحظة الفاتورة
+  const orders = new Map([[1, { id: 1, date: '2026-11-29', at: '2026-11-29T00:30:00+01:00', note: null }], [2, { id: 2, date: '2026-11-28', at: '2026-11-28T19:00:00-05:00', note: null }]]);
+  const dd = [{ ...A, orderId: 1 }, { ...B, orderId: 2 }];
+  assert.deepEqual(groupByOrder(dd, orders, 'newest').map(g => g.order.id), [2, 1]);
+}
+
 console.log('debts tests OK');

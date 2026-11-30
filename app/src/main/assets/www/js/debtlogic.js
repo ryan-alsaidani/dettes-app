@@ -1,6 +1,6 @@
 // منطق نقي (بلا قاعدة بيانات) لعرض الديون: الحالة، الفلاتر، الترتيب، التجميع، البحث.
 import { normalize } from './search.js';
-import { formatDate } from './dates.js';
+import { formatDate, effTs, localDateOf } from './dates.js';
 import { toInputString } from './money.js';
 import { allocatePayment } from './allocation.js';
 
@@ -32,8 +32,9 @@ export function filterByStatus(debts, filter) {
   return debts.slice();
 }
 
-const byDateDesc = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.id - a.id);
-const byDateAsc = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id);
+// الترتيب بلحظة UTC المعتمدة (effTs) ثم المعرّف: ثابت عبر المناطق الزمنية وعبر الأجهزة.
+const byDateDesc = (a, b) => effTs(b) - effTs(a) || b.id - a.id;
+const byDateAsc = (a, b) => effTs(a) - effTs(b) || a.id - b.id;
 
 /** mode: 'newest' | 'oldest' | 'highest' (الأعلى ثمنًا). */
 export function sortDebts(debts, mode) {
@@ -78,7 +79,7 @@ export function debtHaystack(d, order) {
   return normalize([
     d.nameSnapshot,
     order && order.note,
-    formatDate(d.date), d.date,
+    formatDate(localDateOf(d)), localDateOf(d), formatDate(d.date), d.date,
     String(d.qty),
     toInputString(d.unitPrice),
     toInputString(totalOf(d)),
@@ -131,6 +132,6 @@ export function rangeBounds(key, today, from, to) {
 }
 
 /** الديون المسجَّلة (بتاريخ الدين) داخل النطاق، حدّاه شاملان. */
-export function filterByDateRange(debts, from, to) {
-  return debts.filter(d => (!from || d.date >= from) && (!to || d.date <= to));
+export function filterByDateRange(debts, from, to, offsetFn) {
+  return debts.filter(d => { const day = localDateOf(d, offsetFn); return (!from || day >= from) && (!to || day <= to); });
 }

@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     // الماسح الحيّ (السلة السريعة): شريط كاميرا فوق الصفحة يبقى مفتوحًا بين الباركودات
     private DecoratedBarcodeView scanView;
     private boolean scanning = false;
+    private float scanFraction = 0.32f;   // نسبة ارتفاع شريط الكاميرا من الشاشة
     private String lastScanned = null;
     private ToneGenerator tone;
 
@@ -373,6 +374,12 @@ public class MainActivity extends Activity {
 
     /** يبدأ الماسح الحيّ (يطلب إذن الكاميرا أولًا). تصل الباركودات إلى window.__onScanCode. */
     public void scanStart() {
+        scanStart(0.32f);
+    }
+
+    /** fraction: نسبة ارتفاع معاينة الكاميرا من الشاشة (استلام التحديثات يطلب 0.5). */
+    public void scanStart(float fraction) {
+        scanFraction = Math.max(0.2f, Math.min(0.7f, fraction));
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
             return;
@@ -381,6 +388,9 @@ public class MainActivity extends Activity {
     }
 
     private void beginScan() {
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) scanView.getLayoutParams();
+        lp.height = (int) (getResources().getDisplayMetrics().heightPixels * scanFraction);
+        scanView.setLayoutParams(lp);
         if (!scanning) {
             scanning = true;
             lastScanned = null;

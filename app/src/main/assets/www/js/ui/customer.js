@@ -5,11 +5,11 @@ import { getLastPayment, undoPayment, listPayments } from '../payments.js';
 import { getSetting } from '../settings.js';
 import { buildStatementHtml } from '../invoice.js';
 import { hasPrint, printHtml } from '../bridge.js';
-import { statusOf, STATUS_LABEL, totalOf, summarize, filterByStatus, sortDebts, groupByOrder, debtHaystack } from '../debtlogic.js';
+import { statusOf, STATUS_LABEL, totalOf, summarize, filterByStatus, sortDebts, groupByOrder, debtHaystack, filterByDateRange } from '../debtlogic.js';
 import { matches } from '../search.js';
 import { formatMillimes } from '../money.js';
-import { formatDate } from '../dates.js';
-import { needActive, licenseActive, licenseCard } from './licensecard.js';
+import { formatStamp, localDateOf, nowStamp, todayISO, formatDate } from '../dates.js';
+import { needActive, needPrint, printAllowed, licenseActive, licenseCard } from './licensecard.js';
 
 const FILTERS = [['unpaid', 'غير المدفوع'], ['paid', 'المدفوع'], ['all', 'الكل']];
 const SORTS = [['newest', 'الأحدث'], ['oldest', 'الأقدم'], ['highest', 'الأعلى ثمنًا']];
@@ -35,16 +35,52 @@ export async function renderCustomer(root, id) {
 
   const reload = () => renderCustomer(root, id);
 
-  async function printDebts(list, title, withPayments) {
-    if (!(await needActive())) return;
+  async function printDebts(list, title, withPayments, period = null) {
+    if (!(await needPrint())) return;
     if (!hasPrint()) { await messageDialog('الطباعة متاحة داخل التطبيق فقط.'); return; }
     if (!list.length) { await messageDialog('لا بنود للطباعة.'); return; }
     const [shopName, shopPhone] = await Promise.all([getSetting('shopName', ''), getSetting('shopPhone', '')]);
-    const payments = withPayments ? await listPayments(id) : [];
+    let payments = withPayments ? await listPayments(id) : [];
+    if (period) payments = payments.filter(p => { const day = localDateOf(p); return (!period.from || day >= period.from) && (!period.to || day <= period.to); });
     printHtml(buildStatementHtml({
       title, shop: { name: shopName, phone: shopPhone }, customer, debts: list, orders, payments,
-      overallRemaining: sum.remaining,
+      overallRemaining: sum.remaining, period, printedAt: nowStamp(),
     }));
+  }
+
+  /** فاتورة لمعاملات من تاريخ إلى تاريخ (بتواريخ الجهاز الحالي). */
+  function periodSheet() {
+    const days = debts.map(d => localDateOf(d)).filter(Boolean).sort();
+    const fromIn = h('input', { class: 'input', type: 'date', value: days[0] || todayISO() });
+    const toIn = h('input', { class: 'input', type: 'date', value: todayISO() });
+    const info = h('p', { class: 'dim', style: 'line-height:1.9' });
+    const go = h('button', { class: 'btn' }, 'طباعة الفاتورة');
+    const bounds = () => {
+      let f = fromIn.value || null;
+      let t = toIn.value || null;
+      if (f && t && f > t) [f, t] = [t, f];
+      return { f, t, list: filterByDateRange(debts, f, t) };
+    };
+    function draw() {
+      const { list } = bounds();
+      const sm = summarize(list);
+      info.textContent = list.length
+        ? list.length + ' بند • الإجمالي ' + formatMillimes(sm.total) + ' • المدفوع ' + formatMillimes(sm.paid) + ' • المتبقي ' + formatMillimes(sm.remaining)
+        : 'لا معاملات في هذه الفترة.';
+      go.disabled = !list.length;
+    }
+    fromIn.addEventListener('change', draw);
+    toIn.addEventListener('change', draw);
+    go.addEventListener('click', () => { const { f, t, list } = bounds(); s.close(); printDebts(list, 'فاتورة', true, { from: f, to: t }); });
+    const s = sheet([
+      h('h2', { class: 'sheet-title' }, 'فاتورة لفترة محددة'),
+      h('p', { class: 'dim small' }, 'اختر بداية الفترة ونهايتها (يمكن ترك «إلى» لتشمل حتى اليوم). تُطبع كل معاملات الزبون فيها مع دفعاتها.'),
+      h('label', { class: 'lbl' }, 'من تاريخ'), fromIn,
+      h('label', { class: 'lbl' }, 'إلى تاريخ'), toIn,
+      info,
+      h('div', { class: 'btn-row' }, go, h('button', { class: 'btn ghost', onClick: () => s.close() }, 'إلغاء')),
+    ]);
+    draw();
   }
 
   function printSheet() {
@@ -52,13 +88,14 @@ export async function renderCustomer(root, id) {
       h('h2', { class: 'sheet-title' }, 'طباعة كشف الحساب'),
       h('button', { class: 'btn', onClick: () => { s.close(); printDebts(debts.filter(d => d.remaining > 0), 'كشف حساب', false); } }, 'غير المسدَّد فقط'),
       h('button', { class: 'btn ghost', onClick: () => { s.close(); printDebts(debts, 'كشف حساب', true); } }, 'كل الديون مع الدفعات'),
+      h('button', { class: 'btn ghost', onClick: () => { s.close(); periodSheet(); } }, 'فاتورة لفترة محددة…'),
       h('button', { class: 'btn ghost', onClick: () => s.close() }, 'إلغاء'),
     ]);
   }
 
   async function undoLast() {
     if (!(await needActive())) return;
-    if (await confirmDialog('التراجع عن دفعة ' + formatMillimes(last.amount) + ' (' + formatDate(last.date) + ')؟ سيعود المتبقي على الديون التي سُدِّدت بها.', 'تراجع', true)) {
+    if (await confirmDialog('التراجع عن دفعة ' + formatMillimes(last.amount) + ' (' + formatStamp(last) + ')؟ سيعود المتبقي على الديون التي سُدِّدت بها.', 'تراجع', true)) {
       await undoPayment(last.id);
       toast('تم التراجع عن الدفعة');
       reload();
@@ -78,7 +115,7 @@ export async function renderCustomer(root, id) {
   function debtActions(d) {
     const s = sheet([
       h('h2', { class: 'sheet-title' }, d.nameSnapshot),
-      h('p', { class: 'dim' }, `${d.qty} × ${formatMillimes(d.unitPrice)} = ${formatMillimes(totalOf(d))} • ${formatDate(d.date)}`),
+      h('p', { class: 'dim' }, `${d.qty} × ${formatMillimes(d.unitPrice)} = ${formatMillimes(totalOf(d))} • ${formatStamp(d)}`),
       d.remaining > 0 ? h('button', { class: 'btn ok', onClick: () => { s.close(); payFull(d); } }, 'تم دفع الثمن') : null,
       h('button', { class: 'btn', onClick: async () => {
         s.close();
@@ -104,7 +141,7 @@ export async function renderCustomer(root, id) {
       h('div', { class: 'debt-top' },
         h('div', { class: 'item-name' }, d.nameSnapshot),
         h('span', { class: 'badge ' + st }, STATUS_LABEL[st])),
-      h('div', { class: 'dim small' }, `${d.qty} × ${formatMillimes(d.unitPrice)} = ${formatMillimes(totalOf(d))} • ${formatDate(d.date)}`),
+      h('div', { class: 'dim small' }, `${d.qty} × ${formatMillimes(d.unitPrice)} = ${formatMillimes(totalOf(d))} • ${formatStamp(d)}`),
       st === 'partial' ? h('div', { class: 'partial-note' }, `تم دفع ${formatMillimes(d.paid)}، بقي ${formatMillimes(d.remaining)}`) : null,
       st !== 'paid' && licenseActive() ? h('button', { class: 'btn small-btn', onClick: (e) => { e.stopPropagation(); payFull(d); } }, 'تم دفع الثمن') : null);
   }
@@ -135,7 +172,7 @@ export async function renderCustomer(root, id) {
     for (const g of groupByOrder(items, orders, view.sort)) {
       list.append(h('div', { class: 'group-head' },
         h('div', null,
-          h('div', { class: 'item-name' }, formatDate(g.order.date)),
+          h('div', { class: 'item-name' }, formatStamp(g.order)),
           g.order.note ? h('div', { class: 'dim small' }, g.order.note) : null),
         h('div', { class: 'group-side' },
           h('div', { class: 'dim small' }, 'الإجمالي ' + formatMillimes(g.total) + ' • المتبقي ' + formatMillimes(g.remaining)),
@@ -149,7 +186,7 @@ export async function renderCustomer(root, id) {
   fill(root, 
     h('button', { class: 'back', onClick: () => history.back() }, '→ رجوع'),
     h('h1', { class: 'title' }, customer.name),
-    licenseActive() ? null : licenseCard(),
+    printAllowed() ? null : licenseCard(),
     h('div', { class: 'card alt' },
       customer.note ? h('p', { class: 'dim' }, customer.note) : null,
       customer.phone ? h('p', { class: 'dim' }, 'الهاتف: ' + customer.phone) : null,
@@ -164,10 +201,10 @@ export async function renderCustomer(root, id) {
       h('div', { class: 'debt-top' },
         h('div', null,
           h('div', { class: 'item-name' }, 'آخر دفعة: ' + formatMillimes(last.amount)),
-          h('div', { class: 'dim small' }, formatDate(last.date) + (last.change ? ' • أُرجع للزبون ' + formatMillimes(last.change) : ''))),
+          h('div', { class: 'dim small' }, formatStamp(last) + (last.change ? ' • أُرجع للزبون ' + formatMillimes(last.change) : ''))),
         h('button', { class: 'btn ghost inline', onClick: undoLast }, 'تراجع'))) : null,
     search, controls, list,
-    h('button', { class: 'btn ghost spaced', onClick: async () => { if (await needActive()) printSheet(); } }, 'طباعة كشف الحساب'),
+    h('button', { class: 'btn ghost spaced', onClick: async () => { if (await needPrint()) printSheet(); } }, 'طباعة كشف الحساب / فاتورة'),
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn ghost', onClick: async () => {
         if (!(await needActive())) return;

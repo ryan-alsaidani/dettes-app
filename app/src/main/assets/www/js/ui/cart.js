@@ -8,9 +8,9 @@ import { getSetting } from '../settings.js';
 import { buildStatementHtml } from '../invoice.js';
 import { matches } from '../search.js';
 import { formatMillimes, parseDinars } from '../money.js';
-import { todayISO } from '../dates.js';
+import { todayISO, nowStamp } from '../dates.js';
 import { hasLiveScan, liveScanStart, liveScanStop, liveScanTorch, liveScanResetLast, hasPrint, printHtml } from '../bridge.js';
-import { needActive, licenseActive, licenseCard } from './licensecard.js';
+import { needActive, needPrint, printAllowed, licenseActive, licenseCard } from './licensecard.js';
 import { productForm } from './product.js';
 
 const newCart = () => ({ items: [], unknown: [], stage: 'collect', customerId: null, mode: 'debt', partial: '', date: todayISO(), note: '', last: '' });
@@ -347,7 +347,7 @@ async function renderCheckout(root) {
     if (!c.valid) { toast(c.msg); return; }
     if (state.mode !== 'debt' && !(await needActive())) return;
     if (print) {
-      if (!(await needActive())) return;
+      if (!(await needPrint())) return;
       if (!hasPrint()) { await messageDialog('الطباعة متاحة داخل التطبيق فقط.'); return; }
     }
     saveBtn.disabled = true; printBtn.disabled = true;
@@ -381,7 +381,7 @@ async function renderCheckout(root) {
       title: 'فاتورة', shop: { name: shopName, phone: shopPhone },
       customer: { name: cust.name, phone: cust.phone, note: cust.note },
       debts: debts.filter(d => d.orderId === res.orderId), orders, payments,
-      overallRemaining: debts.reduce((s, d) => s + d.remaining, 0),
+      overallRemaining: debts.reduce((s, d) => s + d.remaining, 0), printedAt: nowStamp(),
     }));
   }
 
@@ -413,7 +413,7 @@ async function renderCheckout(root) {
   fill(root, 
     h('button', { class: 'back', onClick: () => { state.stage = 'collect'; renderCart(root); } }, '→ تعديل السلة'),
     h('h1', { class: 'title' }, 'إنهاء السلة'),
-    licenseActive() ? null : licenseCard(),
+    printAllowed() ? null : licenseCard(),
     h('div', { class: 'card' }, itemsBox, h('div', { class: 'debt-top spaced-top' }, h('span', { class: 'dim' }, 'المجموع'), totalEl)),
     h('h2', { class: 'section' }, 'الزبون'),
     selBox, searchBox,
